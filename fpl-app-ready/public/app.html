@@ -1,0 +1,104 @@
+
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>FPL App — Ready to Deploy</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 24px; line-height: 1.45; }
+    .card { border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    h1 { margin: 0 0 12px; }
+    input[type=file] { padding: 8px; }
+    button { padding: 10px 14px; border: 1px solid #111827; background: #111827; color: white; border-radius: 8px; cursor: pointer; }
+    table { border-collapse: collapse; width: 100%; font-size: 14px; }
+    th, td { border-bottom: 1px solid #eee; padding: 8px; text-align: left; }
+  </style>
+</head>
+<body>
+  <h1>FPL App — Ready to Deploy</h1>
+  <div class="card">
+    <h3>1) העלה CSV</h3>
+    <input id="csv" type="file" accept=".csv" />
+    <div id="csvStatus">טרם הועלה</div>
+  </div>
+
+  <div class="card">
+    <h3>2) משוך נתוני FPL</h3>
+    <button id="fetchFpl">משוך FPL</button>
+    <div id="fplStatus">טרם נטען</div>
+  </div>
+
+  <div class="card">
+    <h3>3) חישוב בסיסי להדגמה (History - Price חי)</h3>
+    <button id="compute">חשב</button>
+    <div id="result"></div>
+  </div>
+
+<script>
+function parseCSV(text) {
+  const lines = text.replace(/\r/g,'').split('\n').filter(Boolean);
+  const headers = lines[0].split(',').map(h=>h.trim());
+  return lines.slice(1).map(line => {
+    const cols = line.split(',');
+    const obj = {};
+    headers.forEach((h,i)=> obj[h] = (cols[i]||'').trim());
+    return obj;
+  });
+}
+
+let csvRows = [];
+let fpl = null;
+
+document.getElementById('csv').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const text = await file.text();
+  csvRows = parseCSV(text);
+  document.getElementById('csvStatus').textContent = `נטען ${csvRows.length} שורות`;
+});
+
+document.getElementById('fetchFpl').addEventListener('click', async () => {
+  const res = await fetch('/api/fpl');
+  if (!res.ok) { alert('FPL fetch failed'); return; }
+  fpl = await res.json();
+  document.getElementById('fplStatus').textContent = `נמשכו ${fpl.elements.length} שחקנים חיים מה-FPL`;
+});
+
+function normalizeName(name) {
+  return (name||'').toLowerCase().replace(/\./g,'').replace(/\s+/g,' ').trim();
+}
+
+function mapFplPlayers() {
+  if (!fpl) return new Map();
+  const map = new Map();
+  const teamIdToName = Object.fromEntries(fpl.teams.map(t=>[t.id, t.name]));
+  for (const el of fpl.elements) {
+    const name = normalizeName(`${el.first_name} ${el.second_name}`);
+    const team = teamIdToName[el.team] || '';
+    map.set(name + '|' + normalizeName(team), el);
+  }
+  return map;
+}
+
+document.getElementById('compute').addEventListener('click', () => {
+  if (!csvRows.length) return alert('נא להעלות CSV');
+  if (!fpl) return alert('נא למשוך נתוני FPL');
+  const fplMap = mapFplPlayers();
+
+  let rows = csvRows.map(r => {
+    const key = normalizeName(r['Player']) + '|' + normalizeName(r['Team']);
+    const el = fplMap.get(key);
+    const livePrice = el ? (el.now_cost/10) : Number(r['Price']||0);
+    const history = Number(r['History']||0);
+    const score = history - livePrice;
+    return { Player: r['Player'], Team: r['Team'], Price: livePrice, History: history, Score: score };
+  });
+  rows.sort((a,b)=> b.Score - a.Score);
+  const top = rows.slice(0,20);
+  const rowsHtml = top.map((r,i)=>`<tr><td>${i+1}</td><td>${r.Player}</td><td>${r.Team}</td><td>${r.Price}</td><td>${r.History}</td><td>${r.Score.toFixed(1)}</td></tr>`).join('');
+  document.getElementById('result').innerHTML = `<table><thead><tr><th>#</th><th>Player</th><th>Team</th><th>Price</th><th>History</th><th>Score</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+});
+</script>
+</body>
+</html>
